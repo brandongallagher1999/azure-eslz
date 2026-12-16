@@ -60,7 +60,8 @@ azure-eslz/
 │       └── terraform-eslz-conventions/       # Antigravity skill for per-sub .tf & block comments
 ├── .github/
 │   └── workflows/
-│       └── terraform-ci.yml                  # Format & validate checks across all MG workspaces
+│       ├── terraform-ci.yml                  # Format & validate checks across all MG workspaces
+│       └── terraform-deploy-leaf.yml         # Staged OIDC CD pipeline deploying all leaf workspaces
 ├── docs/
 │   ├── diagrams/                             # Mermaid (.mmd) & SVG architecture diagrams (icones.js.org)
 │   ├── management-groups.md                  # What each MG & entra-rbac holds + ACME Corp walkthrough

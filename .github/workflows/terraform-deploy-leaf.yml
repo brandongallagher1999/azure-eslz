@@ -1,0 +1,193 @@
+name: Deploy Leaf Workspaces
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "management-groups/**"
+      - ".github/workflows/terraform-deploy-leaf.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Terraform action to run for targeted leaf workspaces"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+      workspace:
+        description: "Leaf workspace(s) to deploy"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - management-groups/platform/management
+          - management-groups/platform/connectivity
+          - management-groups/platform/identity
+          - management-groups/landing-zones/corp
+          - management-groups/landing-zones/online
+          - management-groups/sandbox
+
+permissions:
+  id-token: write
+  contents: read
+
+# Prevent concurrent applies against shared remote state across leaf workspaces.
+concurrency:
+  group: terraform-leaf-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve Target Leaf Workspaces
+    runs-on: ubuntu-latest
+    outputs:
+      platform_matrix: ${{ steps.resolve.outputs.platform_matrix }}
+      workload_matrix: ${{ steps.resolve.outputs.workload_matrix }}
+      has_platform: ${{ steps.resolve.outputs.has_platform }}
+      has_workloads: ${{ steps.resolve.outputs.has_workloads }}
+      deploy_mode: ${{ steps.resolve.outputs.deploy_mode }}
+
+    steps:
+      - name: Determine workspace matrices and mode
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_WORKSPACE: ${{ inputs.workspace }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            MODE="apply"
+            TARGET="all"
+          else
+            MODE="$INPUT_MODE"
+            TARGET="$INPUT_WORKSPACE"
+          fi
+
+          PLATFORM_ALL='["management-groups/platform/management","management-groups/platform/connectivity"]'
+          WORKLOAD_ALL='["management-groups/platform/identity","management-groups/landing-zones/corp","management-groups/landing-zones/online","management-groups/sandbox"]'
+
+          case "$TARGET" in
+            all)
+              PLATFORM="$PLATFORM_ALL"
+              WORKLOAD="$WORKLOAD_ALL"
+              ;;
+            management-groups/platform/management|management-groups/platform/connectivity)
+              PLATFORM="[\"$TARGET\"]"
+              WORKLOAD="[]"
+              ;;
+            *)
+              PLATFORM="[]"
+              WORKLOAD="[\"$TARGET\"]"
+              ;;
+          esac
+
+          HAS_PLATFORM=$([ "$PLATFORM" != "[]" ] && echo "true" || echo "false")
+          HAS_WORKLOADS=$([ "$WORKLOAD" != "[]" ] && echo "true" || echo "false")
+
+          echo "platform_matrix=$PLATFORM" >> "$GITHUB_OUTPUT"
+          echo "workload_matrix=$WORKLOAD" >> "$GITHUB_OUTPUT"
+          echo "has_platform=$HAS_PLATFORM" >> "$GITHUB_OUTPUT"
+          echo "has_workloads=$HAS_WORKLOADS" >> "$GITHUB_OUTPUT"
+          echo "deploy_mode=$MODE" >> "$GITHUB_OUTPUT"
+
+  # Stage 1: Platform foundation leaf workspaces (management & connectivity) deploy first
+  # so spoke workspaces (identity & corp) can resolve the hub Virtual Network via remote state.
+  deploy-platform-foundation:
+    name: Platform (${{ matrix.workspace }})
+    needs: [prepare]
+    if: needs.prepare.outputs.has_platform == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: ${{ fromJSON(needs.prepare.outputs.platform_matrix) }}
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.workspace }}
+
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.12.0"
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Terraform Plan
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Terraform Apply
+        if: needs.prepare.outputs.deploy_mode == 'apply'
+        run: terraform apply -input=false -no-color -auto-approve tfplan
+
+  # Stage 2: Spoke and workload leaf workspaces deploy after platform foundation succeeds.
+  deploy-spokes-and-workloads:
+    name: Leaf (${{ matrix.workspace }})
+    needs: [prepare, deploy-platform-foundation]
+    if: always() && needs.prepare.outputs.has_workloads == 'true' && (needs.deploy-platform-foundation.result == 'success' || needs.deploy-platform-foundation.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: production
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: ${{ fromJSON(needs.prepare.outputs.workload_matrix) }}
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.workspace }}
+
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.12.0"
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Terraform Plan
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Terraform Apply
+        if: needs.prepare.outputs.deploy_mode == 'apply'
+        run: terraform apply -input=false -no-color -auto-approve tfplan
