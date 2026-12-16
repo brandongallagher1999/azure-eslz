@@ -1,5 +1,4 @@
-data "azuread_client_config" "current" {}
-
+# Defines Entra ID Security Groups and Management Group RBAC role bindings.
 locals {
   location         = "canadaeast"
   region_short     = "cae"
@@ -7,7 +6,7 @@ locals {
   environment      = "prod"
   enable_telemetry = true
 
-  # Entra ID security groups for ESLZ persona separation
+  # Entra ID Security Groups (grp-eslz-*) for ESLZ persona separation
   entra_groups = {
     platform_admins = {
       display_name = "grp-${local.organization}-platform-admins-${local.environment}"
@@ -27,7 +26,7 @@ locals {
     }
   }
 
-  # Management group RBAC bindings (maps each Entra group to its ALZ management group scope)
+  # Role Assignments mapping each Entra ID Security Group to its target Management Group (platform, connectivity, Tenant Root Group, corp)
   management_group_rbac = {
     platform_admins_platform = {
       group_key            = "platform_admins"
@@ -52,33 +51,6 @@ locals {
       role_definition_name = "Contributor"
       management_group_id  = "corp"
       description          = "Corp application teams deploy and manage resources within corp landing zones."
-    }
-  }
-}
-
-# 1. Create Entra ID security groups
-resource "azuread_group" "this" {
-  for_each = local.entra_groups
-
-  display_name     = each.value.display_name
-  description      = each.value.description
-  security_enabled = true
-}
-
-# 2. Assign Azure RBAC roles via AVM Role Assignment module
-module "role_assignments" {
-  source  = "Azure/avm-res-authorization-roleassignment/azurerm"
-  version = "~> 0.3"
-
-  enable_telemetry = local.enable_telemetry
-
-  role_assignments_azure_resource_manager = {
-    for key, assignment in local.management_group_rbac : key => {
-      principal_id         = azuread_group.this[assignment.group_key].object_id
-      principal_type       = "Group"
-      role_definition_name = assignment.role_definition_name
-      scope                = "/providers/Microsoft.Management/managementGroups/${assignment.management_group_id}"
-      description          = assignment.description
     }
   }
 }

@@ -1,7 +1,7 @@
+# Default AzAPI provider used for subscription vending and direct parent_id-scoped resource deployments.
 provider "azapi" {}
 
-# AzureRM v4 uses ARM_SUBSCRIPTION_ID from the environment when not set explicitly.
-# Network resources below target vended subscriptions via azapi `parent_id` from each subscription module.
+# Default AzureRM provider; add a subscription-aliased provider in sub-*.tf if adding azurerm-backed modules.
 provider "azurerm" {
   features {}
 }
