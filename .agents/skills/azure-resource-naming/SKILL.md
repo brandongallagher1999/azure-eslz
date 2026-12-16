@@ -55,6 +55,7 @@ module "naming" {
 Before finishing any Terraform change:
 
 1. Confirm every resource and AVM module `name` (or `*_name`) input pulls from `module.naming*` (or follows the `sub-`/`peer-` CAF pattern where `avm-utl-naming` does not cover the scope).
-2. Confirm no legacy or non-CAF prefixes remain (e.g., use `log-` for Log Analytics workspaces, not `law-`; use `id-` for managed identities, not `umi-`).
-3. Confirm lengths and character restrictions are respected (for example, Storage Accounts <= 24 lowercase alphanumeric characters with no hyphens; Automation Accounts <= 50 chars; Resource Groups <= 90 chars).
-4. Run `terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate` when Terraform is available.
+2. Confirm every `module` block has the `# Resources:` + `# Purpose:` comment above it, and every `resource`, `data`, `provider`, and `locals` block has a brief `#` comment above it (see `terraform-eslz-conventions`).
+3. Confirm no legacy or non-CAF prefixes remain (e.g., use `log-` for Log Analytics workspaces, not `law-`; use `id-` for managed identities, not `umi-`).
+4. Confirm lengths and character restrictions are respected (for example, Storage Accounts <= 24 lowercase alphanumeric characters with no hyphens; Automation Accounts <= 50 chars; Resource Groups <= 90 chars).
+5. Run `terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate` when Terraform is available.

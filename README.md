@@ -2,7 +2,7 @@
 
 Enterprise-Scale Azure Landing Zone (ESLZ) builder built with **Terraform** and **Azure Verified Modules (AVM)**.
 
-This repository mirrors the **Azure Management Group hierarchy** directly in its folder layout. Each **leaf management group** contains its own standalone Terraform workspace (with its own remote state) that directly composes official Azure Verified Modules inside `main.tf`—no `.tfvars` files or custom wrapper modules are used.
+This repository mirrors the **Azure Management Group hierarchy** directly in its folder layout. Each **leaf management group** contains its own standalone Terraform workspace (with its own remote state) that creates its own subscriptions and composes official Azure Verified Modules directly in HCL—using `locals.tf`, `shared.tf`, and one `.tf` file per subscription (`sub-<workload>-<environment>-<instance>.tf`), with no `main.tf`, no `outputs.tf`, no `.tfvars` files, no custom wrapper modules, and no pre-existing subscription IDs assumed.
 
 ## Management Group Layout
 
@@ -55,7 +55,9 @@ flowchart TD
 azure-eslz/
 ├── .agents/
 │   └── skills/
-│       └── azure-resource-naming/            # Antigravity skill & CAF abbreviation reference
+│       ├── azure-resource-naming/            # Antigravity skill & CAF abbreviation reference
+│       ├── git-pr-workflow/                  # Antigravity skill for branching, commits & PRs
+│       └── terraform-eslz-conventions/       # Antigravity skill for per-sub .tf & block comments
 ├── .github/
 │   └── workflows/
 │       └── terraform-ci.yml                  # Format & validate checks across all MG workspaces
@@ -85,9 +87,9 @@ azure-eslz/
 | --- | --- | --- |
 | `entra-rbac/` | [`Azure/avm-res-authorization-roleassignment/azurerm`](https://registry.terraform.io/modules/Azure/avm-res-authorization-roleassignment/azurerm) + `hashicorp/azuread` | Manages tenant-wide Entra ID security groups and assigns Azure RBAC across management groups/subscriptions separately from the MG tree. |
 | `tenant-root/` | [`Azure/avm-ptn-alz/azurerm`](https://registry.terraform.io/modules/Azure/avm-ptn-alz/azurerm) | Creates the management group hierarchy, ALZ policy definitions/assignments, and custom RBAC roles. |
-| `management-groups/platform/management/` | [`Azure/avm-ptn-alz-management/azurerm`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-management/azurerm) | Deploys Log Analytics workspace, Automation Account, Data Collection Rules, and optional Sentinel. |
-| `management-groups/platform/connectivity/` | [`Azure/avm-ptn-alz-connectivity-hub-and-spoke-vnet/azurerm`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-connectivity-hub-and-spoke-vnet/azurerm) | Deploys hub-and-spoke virtual network(s), gateways, firewall, and DNS resources. |
-| `management-groups/.../{identity,corp,online,sandbox}/` | [`Azure/avm-ptn-alz-sub-vending/azure`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-sub-vending/azure) + [`Azure/avm-res-network-virtualnetwork/azurerm`](https://registry.terraform.io/modules/Azure/avm-res-network-virtualnetwork/azurerm) | Subscription modules create subscriptions, place them in the leaf MG, and create resource groups; VNet modules reference `module.sub_<name>.resource_group_resource_ids[...]` via `parent_id` so each VNet deploys directly into its subscription's resource group. |
+| `management-groups/platform/management/` | [`Azure/avm-ptn-alz-sub-vending/azure`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-sub-vending/azure) + [`Azure/avm-ptn-alz-management/azurerm`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-management/azurerm) | Creates the management subscription(s) in `sub-*.tf`, places them in `management`, and deploys Log Analytics, Automation Account, Data Collection Rules, and optional Sentinel via subscription-scoped provider aliases. |
+| `management-groups/platform/connectivity/` | [`Azure/avm-ptn-alz-sub-vending/azure`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-sub-vending/azure) + [`Azure/avm-ptn-alz-connectivity-hub-and-spoke-vnet/azurerm`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-connectivity-hub-and-spoke-vnet/azurerm) | Creates the connectivity subscription(s) and hub resource group in `sub-*.tf`, places them in `connectivity`, and deploys hub-and-spoke virtual network(s), gateways, firewall, and DNS resources. |
+| `management-groups/.../{identity,corp,online,sandbox}/` | [`Azure/avm-ptn-alz-sub-vending/azure`](https://registry.terraform.io/modules/Azure/avm-ptn-alz-sub-vending/azure) + [`Azure/avm-res-network-virtualnetwork/azurerm`](https://registry.terraform.io/modules/Azure/avm-res-network-virtualnetwork/azurerm) | Each `sub-*.tf` file creates a subscription, places it in the leaf MG, and creates resource groups; VNet modules reference `module.sub_<name>.resource_group_resource_ids[...]` via `parent_id` and read hub VNet IDs from `platform/connectivity` state. |
 | All resource workspaces | [`Azure/avm-utl-naming/azure`](https://registry.terraform.io/modules/Azure/avm-utl-naming/azure) | Generates Microsoft CAF-compliant names (`<abbrev>-<workload>-<environment>-<region>-<instance>`) for every resource and module. |
 
 ## What Each Management Group & Entra Scope Holds (ACME Corp Example)
@@ -110,33 +112,35 @@ Imagine **ACME Corp** (`acme`) deploying its Azure estate in **Canada East** (`c
 
 ## Design Conventions
 
-- **Pure HCL in `main.tf`**: All workspace inputs and resource definitions live directly in each workspace's `main.tf`—no `.tfvars` files.
-- **Direct AVM Composition**: Each leaf management group workspace composes AVM modules directly rather than hiding them behind custom wrappers. Downstream resource modules (such as `Azure/avm-res-network-virtualnetwork/azurerm`) reference the subscription module's outputs (`parent_id = module.sub_<name>.resource_group_resource_ids["network"]`) so target subscription and resource group placement flow natively through Terraform's dependency graph.
+- **Pure HCL with `locals.tf`, `shared.tf`, and Per-Subscription `sub-*.tf`**: Workspace-wide locals live in `locals.tf`, shared resources/data lookups live in `shared.tf`, and each subscription (with its resources, aliased providers, and subscription-scoped outputs) lives in a dedicated `sub-<workload>-<environment>-<instance>.tf` file—no `main.tf`, `outputs.tf`, or `.tfvars` files.
+- **Dual Commented Backend Options (`backend.tf`)**: Every workspace provides commented equivalent blocks for both an Azure Storage Account (`backend "azurerm"`) and an HCP Terraform / Terraform Cloud workspace (`cloud`).
+- **Zero Pre-Existing Subscription Assumptions**: Never ask for or hardcode a `subscription_id`. Every subscription `.tf` file creates its own subscription via `Azure/avm-ptn-alz-sub-vending/azure` and passes `module.sub_<name>.subscription_id` (and `resource_group_resource_ids[...]`) into downstream modules and aliased providers.
+- **Direct AVM Composition**: Each leaf management group workspace composes AVM modules directly rather than hiding them behind custom wrappers. Downstream resource modules reference the subscription module's outputs so target subscription and resource group placement flow natively through Terraform's dependency graph.
 - **Microsoft CAF Naming Convention**: Every resource and module uses `Azure/avm-utl-naming/azure` (and `sub-` / `peer-` CAF patterns for scopes outside `avm-utl-naming`). See [docs/naming-convention.md](docs/naming-convention.md) for the full specification.
 
 ## Prerequisites
 
 - **Terraform** `>= 1.12, < 2.0`
-- **Azure CLI** (`az`) or OIDC / Service Principal credentials for CI/CD (with `ARM_SUBSCRIPTION_ID` set for `azurerm` v4 in leaf workspaces)
-- **Remote State Storage**: Update `backend.tf` in each workspace (`management-groups/` and each leaf MG directory) so every management group workspace maintains isolated state.
+- **Azure CLI** (`az`) or OIDC / Service Principal credentials for CI/CD (with `ARM_SUBSCRIPTION_ID` set only for `entra-rbac` if required by `azurerm` v4 at management-group scope)
+- **Remote State Storage**: Uncomment your preferred backend block (`azurerm` Storage Account or `cloud` workspace) in each workspace's `backend.tf` so every workspace maintains isolated state.
 
 ## Deployment Order
 
 1. **Management Group Hierarchy & Policies (`tenant-root/`)**
-   Edit `tenant-root/main.tf` as needed, then run:
+   Edit `tenant-root/locals.tf` as needed, then run:
    ```bash
    cd tenant-root
    terraform init && terraform plan -out=tfplan && terraform apply tfplan
    ```
 2. **Platform Leaf Workspaces (`platform/management/`, `platform/connectivity/`, `platform/identity/`)**
-   Update the subscription IDs and resource definitions in each `main.tf`, deploying `platform/management` and `platform/connectivity` first:
+   Deploy `platform/management` and `platform/connectivity` first—each `sub-*.tf` file creates its own subscription and deploys its platform resources directly into it (no pre-existing subscription ID required):
    ```bash
    cd management-groups/platform/management
    terraform init && terraform plan -out=tfplan && terraform apply tfplan
    ```
-   *(Optional)* Copy the `log_analytics_workspace_id` and `data_collection_rule_ids` outputs into `tenant-root/main.tf` and re-apply `tenant-root/` to bind AMA/Log Analytics policy defaults.
+   *(Optional)* Copy the `sub_alz_mgmt_prod_001_log_analytics_workspace_id` and `sub_alz_mgmt_prod_001_data_collection_rule_ids` outputs into `tenant-root/locals.tf` and re-apply `tenant-root/` to bind AMA/Log Analytics policy defaults.
 3. **Workload Leaf Workspaces (`landing-zones/corp/`, `landing-zones/online/`, `sandbox/`)**
-   Add `module "sub_<name>"` and `module "vnet_<name>"` blocks directly in each leaf workspace's `main.tf`:
+   Add one `sub-<workload>-<environment>-<instance>.tf` file per subscription under the target leaf management group folder:
    ```bash
    cd management-groups/landing-zones/corp
    terraform init && terraform plan -out=tfplan && terraform apply tfplan
@@ -152,6 +156,6 @@ Imagine **ACME Corp** (`acme`) deploying its Azure estate in **Canada East** (`c
 ## Adding a New Management Group
 
 To extend the hierarchy (for example, adding `landing-zones/pci/`):
-1. Define the child management group in a custom archetype/architecture under [lib/](lib/README.md) and set `enable_custom_library = true` in `tenant-root/main.tf`.
-2. Create a matching folder `management-groups/landing-zones/pci/` using `corp/` as a template (`subscription_management_group_id = "pci"` in `main.tf` and a dedicated state key in `backend.tf`).
+1. Define the child management group in a custom archetype/architecture under [lib/](lib/README.md) and set `enable_custom_library = true` in `tenant-root/locals.tf`.
+2. Create a matching folder `management-groups/landing-zones/pci/` using `corp/` as a template (`management_group_id = "pci"` in `locals.tf`, one `sub-*.tf` file per subscription, and a dedicated state key/workspace in `backend.tf`).
 3. Add `management-groups/landing-zones/pci` to the CI matrix in [.github/workflows/terraform-ci.yml](.github/workflows/terraform-ci.yml).
