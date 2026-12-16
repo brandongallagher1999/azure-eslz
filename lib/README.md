@@ -9,7 +9,7 @@ This directory holds optional organization-specific extensions to Microsoft's up
 
 ## Enabling Local Library Overrides
 
-In `tenant-root/providers.tf`, set `enable_custom_library = true` in `tenant-root/main.tf` (or add a `custom_url` entry alongside the upstream `platform/alz` reference):
+In `tenant-root/providers.tf`, set `enable_custom_library = true` in `tenant-root/locals.tf` (or add a `custom_url` entry alongside the upstream `platform/alz` reference):
 
 ```hcl
 provider "alz" {

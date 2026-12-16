@@ -1,4 +1,7 @@
-# Configure remote state storage before running `terraform init` in production.
+# Configure remote state before running `terraform init` in production.
+# Uncomment exactly ONE backend option below (Azure Storage Account or HCP Terraform / Terraform Cloud).
+#
+# Option 1: Azure Storage Account backend (`azurerm`)
 #
 # terraform {
 #   backend "azurerm" {
@@ -7,5 +10,17 @@
 #     container_name       = "tfstate"
 #     key                  = "entra-rbac.tfstate"
 #     use_oidc             = true
+#   }
+# }
+#
+# Option 2: HCP Terraform / Terraform Cloud workspace (`cloud`)
+#
+# terraform {
+#   cloud {
+#     organization = "your-tfc-organization"
+#
+#     workspaces {
+#       name = "eslz-entra-rbac"
+#     }
 #   }
 # }
